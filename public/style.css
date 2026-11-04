@@ -1414,6 +1414,12 @@ body.light-mode #live-timing-loader {
     letter-spacing: 0.04em;
 }
 
+.championship-status svg {
+    display: block;
+    width: 25px;
+    height: 22px;
+}
+
 .championship-status.eliminated {
     color: #ed1131;
 }
