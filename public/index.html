@@ -6,11 +6,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>F1 Live Timing</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="scripts/calendar/calendar-globe.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+            }
+        }
+    </script>
     <script src="https://api.windy.com/assets/map-forecast/lib.forecast.js"></script>
 </head>
 
@@ -34,6 +43,7 @@
     <script src="scripts/standings/standings-ui.js"></script>
 
     <!-- Calendar -->
+     <script src="scripts/calendar/calendar-globe.js"></script>
     <script src="scripts/calendar/calendar.js"></script>
 
     <!-- Race Results-->

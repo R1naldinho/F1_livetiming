@@ -1,0 +1,406 @@
+.calendar-globe-section {
+    --globe-bg: radial-gradient(ellipse at 50% 48%, rgba(28, 48, 68, .48), rgba(9, 13, 19, .96) 68%);
+    --globe-border: rgba(255, 255, 255, .09);
+    --globe-text: #f4f5f7;
+    --globe-muted: #929ba7;
+    --globe-submuted: #737f8c;
+    --globe-hint: #687482;
+    --globe-accent: #ff3448;
+    --globe-btn-bg: rgba(255, 255, 255, .055);
+    --globe-btn-border: rgba(255, 52, 72, .35);
+    --globe-dot-idle: #59616b;
+    --globe-card-bg: rgba(0, 0, 0, .18);
+    position: relative;
+    overflow: hidden;
+    margin: 28px 0 38px;
+    padding: clamp(20px, 4vw, 42px);
+    border: 1px solid var(--globe-border);
+    border-radius: 22px;
+    background: var(--globe-bg);
+    color: var(--globe-text);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .28);
+}
+
+@media (prefers-color-scheme: light) {
+    .calendar-globe-section:not(.dark) {
+        --globe-bg: radial-gradient(ellipse at 55% 42%, rgba(226, 238, 252, .92), rgba(244, 247, 251, .98) 72%);
+        --globe-border: rgba(15, 23, 42, .11);
+        --globe-text: #0f172a;
+        --globe-muted: #475569;
+        --globe-submuted: #64748b;
+        --globe-hint: #64748b;
+        --globe-accent: #e11d48;
+        --globe-btn-bg: rgba(15, 23, 42, .04);
+        --globe-btn-border: rgba(225, 29, 72, .32);
+        --globe-dot-idle: #cbd5e1;
+        --globe-card-bg: rgba(255, 255, 255, .72);
+        box-shadow: 0 14px 36px rgba(15, 23, 42, .08);
+    }
+}
+
+.light .calendar-globe-section,
+[data-theme="light"] .calendar-globe-section {
+    --globe-bg: radial-gradient(ellipse at 55% 42%, rgba(226, 238, 252, .92), rgba(244, 247, 251, .98) 72%);
+    --globe-border: rgba(15, 23, 42, .11);
+    --globe-text: #0f172a;
+    --globe-muted: #475569;
+    --globe-submuted: #64748b;
+    --globe-hint: #64748b;
+    --globe-accent: #e11d48;
+    --globe-btn-bg: rgba(15, 23, 42, .04);
+    --globe-btn-border: rgba(225, 29, 72, .32);
+    --globe-dot-idle: #cbd5e1;
+    --globe-card-bg: rgba(255, 255, 255, .72);
+    box-shadow: 0 14px 36px rgba(15, 23, 42, .08);
+}
+
+.calendar-globe-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    position: relative;
+    z-index: 2;
+}
+
+.calendar-globe-eyebrow {
+    color: var(--globe-accent);
+    font-size: 10px;
+    letter-spacing: .22em;
+    font-weight: 700;
+}
+
+.calendar-globe-heading h2 {
+    margin: 8px 0 4px;
+    font-size: clamp(22px, 3vw, 34px);
+    font-weight: 650;
+    letter-spacing: -.04em;
+    color: var(--globe-text);
+}
+
+.calendar-globe-heading p {
+    margin: 0;
+    color: var(--globe-muted);
+    font-size: 13px;
+}
+
+.calendar-globe-stage {
+    min-height: 390px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(230px, .8fr);
+    align-items: center;
+    gap: 14px;
+    overflow: hidden;
+}
+
+.calendar-globe-canvas {
+    width: 100%;
+    height: 480px;
+    min-height: 480px;
+    min-width: 0;
+    position: relative;
+    overflow: hidden;
+    border-radius: 16px;
+    cursor: grab;
+    touch-action: pan-y;
+}
+
+.calendar-globe-canvas:active {
+    cursor: grabbing;
+}
+
+.calendar-globe-canvas canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline: none;
+}
+
+.calendar-globe-curtain {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.calendar-globe-info {
+    position: relative;
+    z-index: 2;
+    padding: 24px 18px 24px 4px;
+}
+
+.calendar-globe-round {
+    display: inline-block;
+    color: var(--globe-accent);
+    font-size: 10px;
+    letter-spacing: .16em;
+    font-weight: 700;
+}
+
+.calendar-globe-race {
+    margin: 12px 0 6px;
+    font-size: clamp(20px, 2.5vw, 30px);
+    line-height: 1.12;
+    letter-spacing: -.04em;
+    color: var(--globe-text);
+}
+
+.calendar-globe-location {
+    color: var(--globe-muted);
+    font-size: 14px;
+    margin: 0 0 8px;
+}
+
+.calendar-globe-track {
+    color: var(--globe-submuted);
+    font-size: 12px;
+    min-height: 18px;
+}
+
+.calendar-globe-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 22px;
+}
+
+.calendar-globe-controls button {
+    color: var(--globe-accent);
+    background: var(--globe-btn-bg);
+    border: 1px solid var(--globe-btn-border);
+    border-radius: 50%;
+    width: 36px;
+    height: 36px;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background .2s, border-color .2s, transform .15s;
+}
+
+.calendar-globe-controls button:hover {
+    background: rgba(255, 52, 72, .14);
+    border-color: var(--globe-accent);
+}
+
+.calendar-globe-controls button:active {
+    transform: scale(.95);
+}
+
+.globe-progress {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 170px;
+}
+
+.globe-dot {
+    width: 7px !important;
+    height: 7px !important;
+    min-width: 7px;
+    padding: 0;
+    border: 0 !important;
+    background: var(--globe-dot-idle) !important;
+}
+
+.globe-dot.active {
+    background: var(--globe-accent) !important;
+    box-shadow: 0 0 10px rgba(255, 52, 72, .65) !important;
+    transform: scale(1.35);
+}
+
+.globe-auto-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 18px;
+}
+
+.globe-auto,
+.globe-map-toggle {
+    border: 1px solid var(--globe-btn-border);
+    border-radius: 20px;
+    padding: 8px 13px;
+    background: var(--globe-btn-bg);
+    color: var(--globe-accent);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    cursor: pointer;
+    transition: background .2s, color .2s, border-color .2s;
+}
+
+.globe-auto.active,
+.globe-map-toggle.active {
+    background: var(--globe-accent);
+    color: #ffffff;
+    border-color: var(--globe-accent);
+}
+
+.globe-flight-status {
+    color: var(--globe-muted);
+    font-size: 10px;
+    letter-spacing: .08em;
+    flex-basis: 100%;
+}
+
+.calendar-globe-hint {
+    display: block;
+    margin-top: 18px;
+    color: var(--globe-hint);
+    font-size: 9px;
+    letter-spacing: .13em;
+}
+
+.calendar-globe-fallback {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    color: var(--globe-muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 20px;
+}
+
+.next-race-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(280px, .8fr);
+    gap: 28px;
+    align-items: center;
+}
+
+.hero-countdown-label,
+.hero-schedule-title {
+    color: var(--globe-accent);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .16em;
+    margin-bottom: 9px;
+}
+
+.hero-countdown-value {
+    font-size: clamp(20px, 3vw, 32px);
+    font-weight: 750;
+    letter-spacing: -.04em;
+    font-variant-numeric: tabular-nums;
+}
+
+.hero-weekend-schedule {
+    padding: 18px 20px;
+    border: 1px solid var(--globe-border);
+    border-radius: 14px;
+    background: var(--globe-card-bg);
+}
+
+.hero-session-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--globe-border);
+    font-size: 12px;
+}
+
+.hero-session-row:last-child {
+    border-bottom: 0;
+}
+
+.hero-session-name {
+    font-weight: 650;
+}
+
+.hero-session-date {
+    color: var(--globe-muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.hero-session-row.next-session {
+    padding-left: 10px;
+    border-left: 2px solid var(--globe-accent);
+    background: linear-gradient(90deg, rgba(255, 52, 72, .09), transparent);
+}
+
+@media (max-width: 700px) {
+    .calendar-globe-section {
+        margin: 18px 0 26px;
+        padding: 18px 12px 16px;
+        border-radius: 16px;
+    }
+
+    .calendar-globe-stage {
+        grid-template-columns: 1fr;
+        gap: 8px;
+        min-height: 0;
+    }
+
+    .calendar-globe-canvas {
+        height: min(86vw, 340px);
+        min-height: 260px;
+        border-radius: 14px;
+    }
+
+    .calendar-globe-info {
+        padding: 4px 6px 8px;
+        text-align: center;
+    }
+
+    .calendar-globe-controls {
+        justify-content: center;
+        margin-top: 16px;
+    }
+
+    .globe-progress {
+        justify-content: center;
+        max-width: 210px;
+    }
+
+    .globe-auto-row {
+        justify-content: center;
+        margin-top: 14px;
+    }
+
+    .globe-flight-status {
+        text-align: center;
+    }
+
+    .calendar-globe-hint {
+        margin-top: 14px;
+    }
+
+    .next-race-hero {
+        grid-template-columns: 1fr;
+        gap: 20px;
+    }
+
+    .hero-weekend-schedule {
+        padding: 14px;
+    }
+
+    .hero-session-row {
+        font-size: 11px;
+    }
+}
+
+@media (max-width: 420px) {
+    .calendar-globe-canvas {
+        height: 250px;
+        min-height: 230px;
+    }
+
+    .globe-auto,
+    .globe-map-toggle {
+        padding: 7px 11px;
+        font-size: 9.5px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .calendar-globe-controls button,
+    .globe-auto,
+    .globe-map-toggle {
+        transition: none;
+    }
+}
