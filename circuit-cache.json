@@ -74,7 +74,7 @@
   "miami international autodrome": {
     "qid": null,
     "data": null,
-    "fetchedAt": 1795708795924
+    "fetchedAt": 1795967390210
   },
   "circuit gilles-villeneuve": {
     "qid": "Q172860",
@@ -385,7 +385,7 @@
   "lusail international circuit": {
     "qid": null,
     "data": null,
-    "fetchedAt": 1795708795924
+    "fetchedAt": 1795967390210
   },
   "yas marina circuit": {
     "qid": "Q172869",
@@ -404,5 +404,33 @@
       "image": "https://commons.wikimedia.org/wiki/Special:FilePath/YasMarina1.jpeg?width=800"
     },
     "fetchedAt": 1795549313161
+  },
+  "jeddah corniche circuit": {
+    "qid": "Q102141307",
+    "data": {
+      "wikidataId": "Q102141307",
+      "wikidataUrl": "https://www.wikidata.org/wiki/Q102141307",
+      "latitude": 21.631944444,
+      "longitude": 39.104444444,
+      "elevationM": null,
+      "timezone": null,
+      "openedYear": null,
+      "operator": null,
+      "capacity": null,
+      "region": "Jeddah Corniche",
+      "website": "https://jeddahcircuit.com/",
+      "image": "https://commons.wikimedia.org/wiki/Special:FilePath/Jeddah%20Street%20Circuit%202021.svg?width=800"
+    },
+    "fetchedAt": 1795984426008
+  },
+  "autodromo internacional do algarve": {
+    "qid": null,
+    "data": null,
+    "fetchedAt": 1795984426008
+  },
+  "intercity istanbul park": {
+    "qid": null,
+    "data": null,
+    "fetchedAt": 1795984426008
   }
 }

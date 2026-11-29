@@ -385,6 +385,24 @@ const scrapeStandings = async () => {
     }
 };
 
+app.get("/api/standings", async (req, res) => {
+    try {
+        const now = Date.now();
+        if (cachedStandings && now - lastScrapedTime < CACHE_TTL) {
+            return res.json(cachedStandings);
+        }
+
+        if (!scrapingPromise) {
+            scrapingPromise = scrapeStandings();
+        }
+
+        const data = await scrapingPromise;
+        res.json(data);
+    } catch (err) {
+        res.status(500).json({ error: "Error during scraping" });
+    }
+});
+
 const cleanTextCircuit = (str) => {
     if (!str) return "";
     return String(str).replace(/\s+/g, " ").trim();
@@ -526,102 +544,54 @@ const scrapeRaceWeekend = async (url) => {
     }
 };
 
-const scrapeCalendar = async () => {
-    try {
-        const currentYear = new Date().getFullYear();
-        const baseUrl = "https://www.formula1.com";
-        const calendarUrl = `${baseUrl}/en/racing/${currentYear}.html`;
-        const { data: html } = await axios.get(calendarUrl, {
-            headers: F1_HEADERS,
-        });
-        const $ = cheerio.load(html);
+class CalendarScraper {
+    constructor() {
+        this.baseUrl = "https://www.formula1.com";
+        this.cache = new Map();
+        this.pending = new Map();
+    }
 
-        const races = [];
-        const seenSlugs = new Set();
+    async get(year) {
+        const cached = this.cache.get(year);
+        if (cached && Date.now() - cached.scrapedAt < CACHE_TTL) {
+            return cached.data;
+        }
 
-        $(`a[href*="/en/racing/${currentYear}/"]`).each((_, el) => {
-            const $card = $(el);
-            const href = $card.attr("href") || "";
-            const slug = href
-                .replace(/\/$/, "")
-                .split("/")
-                .filter(Boolean)
-                .pop();
+        if (!this.pending.has(year)) {
+            const promise = this.scrape(year)
+                .then((data) => {
+                    this.cache.set(year, { data, scrapedAt: Date.now() });
+                    return data;
+                })
+                .finally(() => this.pending.delete(year));
+            this.pending.set(year, promise);
+        }
 
-            if (!slug || slug === String(currentYear) || seenSlugs.has(slug))
-                return;
-            seenSlugs.add(slug);
+        return this.pending.get(year);
+    }
 
-            const fullUrl = href.startsWith("http")
-                ? href
-                : `${baseUrl}${href}`;
-            const cardText = $card.text();
-            const isTesting = /testing/i.test(slug);
+    async scrape(year) {
+        const calendarUrl = `${this.baseUrl}/en/racing/${year}.html`;
+        let html;
 
-            let round = "";
-            let roundOrder = 999;
-
-            const roundSpan = $card
-                .find('span[class*="body-2-xs-bold"]')
-                .first();
-            const roundText = cleanTextCircuit(roundSpan.text()) || cardText;
-
-            if (isTesting) {
-                round = "TESTING";
-                const testingNumberMatch = slug.match(/(\d+)$/);
-                roundOrder = testingNumberMatch
-                    ? Number(testingNumberMatch[1]) - 100
-                    : -100;
-            } else {
-                const roundMatch = roundText.match(/ROUND\s*(\d+)/i);
-                if (roundMatch) {
-                    round = `ROUND ${roundMatch[1]}`;
-                    roundOrder = Number(roundMatch[1]);
-                }
-            }
-
-            const countryEl = $card.find('p[class*="display-xl-bold"]').first();
-            const country = cleanTextCircuit(countryEl.text());
-
-            let officialName = "";
-            const contextAttr = $card.attr("data-f1rd-a7s-context");
-
-            if (contextAttr) {
-                try {
-                    const decoded = JSON.parse(
-                        Buffer.from(contextAttr, "base64").toString("utf-8"),
-                    );
-                    if (decoded && decoded.raceName) {
-                        officialName = decoded.raceName;
-                    }
-                } catch (e) {}
-            }
-
-            if (!officialName) {
-                const officialNameEl = $card
-                    .find('span[class*="typography-module_body-xs-semibold"]')
-                    .first();
-                officialName = cleanTextCircuit(officialNameEl.text());
-            } else {
-                officialName = cleanTextCircuit(officialName);
-            }
-
-            const dateMatch = cardText.match(
-                /\d{1,2}(?:\s*[A-Za-z]{3})?\s*-\s*\d{1,2}\s*[A-Za-z]{3}/,
-            );
-            const dates = dateMatch ? dateMatch[0] : "";
-
-            races.push({
-                slug,
-                url: fullUrl,
-                round,
-                roundOrder,
-                country: country || slug.replace(/-/g, " "),
-                grandPrix: officialName,
-                dates,
-                isTesting,
+        try {
+            const response = await axios.get(calendarUrl, {
+                headers: F1_HEADERS,
             });
-        });
+            html = response.data;
+        } catch (error) {
+            if (error.response && error.response.status === 404) {
+                throw new CalendarNotFoundError(year);
+            }
+            throw error;
+        }
+
+        const $ = cheerio.load(html);
+        const races = this.parseRaces($, year);
+
+        if (races.length === 0) {
+            throw new CalendarNotFoundError(year);
+        }
 
         races.sort((a, b) => a.roundOrder - b.roundOrder);
 
@@ -634,67 +604,143 @@ const scrapeCalendar = async () => {
 
         const finalRaces = await circuitEnricher.enrich(enrichedRaces);
 
-        cachedCalendar = {
-            year: currentYear,
-            races: finalRaces,
+        return { year, races: finalRaces };
+    }
+
+    parseRaces($, year) {
+        const races = [];
+        const seenSlugs = new Set();
+
+        $(`a[href*="/en/racing/${year}/"]`).each((_, el) => {
+            const $card = $(el);
+            const href = $card.attr("href") || "";
+            const slug = href
+                .replace(/\/$/, "")
+                .split("/")
+                .filter(Boolean)
+                .pop();
+
+            if (!slug || slug === String(year) || seenSlugs.has(slug)) {
+                return;
+            }
+            seenSlugs.add(slug);
+
+            const cardText = $card.text();
+            const isTesting = /testing/i.test(slug);
+            const { round, roundOrder } = this.parseRound(
+                $card,
+                slug,
+                cardText,
+                isTesting,
+            );
+
+            const countryEl = $card.find('p[class*="display-xl-bold"]').first();
+            const country = cleanTextCircuit(countryEl.text());
+
+            const dateMatch = cardText.match(
+                /\d{1,2}(?:\s*[A-Za-z]{3})?\s*-\s*\d{1,2}\s*[A-Za-z]{3}/,
+            );
+
+            races.push({
+                slug,
+                url: href.startsWith("http") ? href : `${this.baseUrl}${href}`,
+                round,
+                roundOrder,
+                country: country || slug.replace(/-/g, " "),
+                grandPrix: this.parseOfficialName($card),
+                dates: dateMatch ? dateMatch[0] : "",
+                isTesting,
+            });
+        });
+
+        return races;
+    }
+
+    parseRound($card, slug, cardText, isTesting) {
+        if (isTesting) {
+            const testingNumberMatch = slug.match(/(\d+)$/);
+            return {
+                round: "TESTING",
+                roundOrder: testingNumberMatch
+                    ? Number(testingNumberMatch[1]) - 100
+                    : -100,
+            };
+        }
+
+        const roundSpan = $card.find('span[class*="body-2-xs-bold"]').first();
+        const roundText = cleanTextCircuit(roundSpan.text()) || cardText;
+        const roundMatch = roundText.match(/ROUND\s*(\d+)/i);
+
+        if (!roundMatch) {
+            return { round: "", roundOrder: 999 };
+        }
+
+        return {
+            round: `ROUND ${roundMatch[1]}`,
+            roundOrder: Number(roundMatch[1]),
         };
-        lastCalendarScrapedTime = Date.now();
-        return cachedCalendar;
-    } catch (error) {
-        throw error;
-    } finally {
-        calendarScrapingPromise = null;
+    }
+
+    parseOfficialName($card) {
+        const contextAttr = $card.attr("data-f1rd-a7s-context");
+
+        if (contextAttr) {
+            try {
+                const decoded = JSON.parse(
+                    Buffer.from(contextAttr, "base64").toString("utf-8"),
+                );
+                if (decoded && decoded.raceName) {
+                    return cleanTextCircuit(decoded.raceName);
+                }
+            } catch (e) {}
+        }
+
+        const officialNameEl = $card
+            .find('span[class*="typography-module_body-xs-semibold"]')
+            .first();
+        return cleanTextCircuit(officialNameEl.text());
+    }
+}
+
+class CalendarNotFoundError extends Error {
+    constructor(year) {
+        super(`Calendar for ${year} not available`);
+        this.name = "CalendarNotFoundError";
+        this.year = year;
+    }
+}
+
+const calendarScraper = new CalendarScraper();
+
+const sendCalendar = async (year, res) => {
+    try {
+        res.json(await calendarScraper.get(year));
+    } catch (err) {
+        if (err instanceof CalendarNotFoundError) {
+            return res
+                .status(404)
+                .json({ error: `Calendar for ${year} not available yet` });
+        }
+        res.status(500).json({ error: "Error during calendar scraping" });
     }
 };
 
-app.get("/api/standings", async (req, res) => {
-    try {
-        const now = Date.now();
-        if (cachedStandings && now - lastScrapedTime < CACHE_TTL) {
-            return res.json(cachedStandings);
-        }
+app.get("/api/calendar", (req, res) =>
+    sendCalendar(new Date().getFullYear(), res),
+);
 
-        if (!scrapingPromise) {
-            scrapingPromise = scrapeStandings();
-        }
-
-        const data = await scrapingPromise;
-        res.json(data);
-    } catch (err) {
-        res.status(500).json({ error: "Error during scraping" });
-    }
-});
-
-app.get("/api/calendar", async (req, res) => {
-    try {
-        const now = Date.now();
-        if (cachedCalendar && now - lastCalendarScrapedTime < CACHE_TTL) {
-            return res.json(cachedCalendar);
-        }
-
-        if (!calendarScrapingPromise) {
-            calendarScrapingPromise = scrapeCalendar();
-        }
-
-        const data = await calendarScrapingPromise;
-        res.json(data);
-    } catch (err) {
-        res.status(500).json({ error: "Error during calendar scraping" });
-    }
-});
+app.get("/api/calendar/next", (req, res) =>
+    sendCalendar(new Date().getFullYear() + 1, res),
+);
 
 app.get("/api/calendar/:slug", async (req, res) => {
     const { slug } = req.params;
-    const currentYear = new Date().getFullYear();
-    const url = `https://www.formula1.com/en/racing/${currentYear}/${slug}`;
+    const year = Number(req.query.year) || new Date().getFullYear();
+    const url = `https://www.formula1.com/en/racing/${year}/${slug}`;
 
     try {
         const details = await scrapeRaceWeekend(url);
-        res.json({
-            slug,
-            url,
-            ...details,
-        });
+        res.json({ slug, url, ...details });
     } catch (err) {
         res.status(500).json({
             error: `Error during circuit scraping ${slug}`,

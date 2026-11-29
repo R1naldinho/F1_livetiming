@@ -104,7 +104,7 @@ class F1LiveTimingUI {
             { location: "Mexico City", circuitKey: 65 },
             { location: "São Paulo", circuitKey: 14 },
             { location: "Las Vegas", circuitKey: 152 },
-            { location: "Al Daayen", circuitKey: 150 },
+            { location: "Lusail", circuitKey: 150 },
             { location: "Yas Marina", circuitKey: 70 },
         ];
         try {

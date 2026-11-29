@@ -1,4 +1,5 @@
-.calendar-globe-section {
+.calendar-globe-section,
+.next-race-hero {
     --globe-bg: radial-gradient(ellipse at 50% 48%, rgba(28, 48, 68, .48), rgba(9, 13, 19, .96) 68%);
     --globe-border: rgba(255, 255, 255, .09);
     --globe-text: #f4f5f7;
@@ -6,10 +7,28 @@
     --globe-submuted: #737f8c;
     --globe-hint: #687482;
     --globe-accent: #ff3448;
-    --globe-btn-bg: rgba(255, 255, 255, .055);
-    --globe-btn-border: rgba(255, 52, 72, .35);
+    --globe-accent-hover: #e02438;
+    --globe-accent-active: #b8101f;
     --globe-dot-idle: #59616b;
     --globe-card-bg: rgba(0, 0, 0, .18);
+}
+
+body.light-mode .calendar-globe-section,
+body.light-mode .next-race-hero {
+    --globe-bg: radial-gradient(ellipse at 55% 42%, rgba(226, 238, 252, .92), rgba(244, 247, 251, .98) 72%);
+    --globe-border: rgba(15, 23, 42, .11);
+    --globe-text: #0f172a;
+    --globe-muted: #475569;
+    --globe-submuted: #64748b;
+    --globe-hint: #64748b;
+    --globe-accent: #e11d48;
+    --globe-accent-hover: #be123c;
+    --globe-accent-active: #9f1239;
+    --globe-dot-idle: #cbd5e1;
+    --globe-card-bg: rgba(255, 255, 255, .72);
+}
+
+.calendar-globe-section {
     position: relative;
     overflow: hidden;
     margin: 28px 0 38px;
@@ -21,36 +40,7 @@
     box-shadow: 0 18px 48px rgba(0, 0, 0, .28);
 }
 
-@media (prefers-color-scheme: light) {
-    .calendar-globe-section:not(.dark) {
-        --globe-bg: radial-gradient(ellipse at 55% 42%, rgba(226, 238, 252, .92), rgba(244, 247, 251, .98) 72%);
-        --globe-border: rgba(15, 23, 42, .11);
-        --globe-text: #0f172a;
-        --globe-muted: #475569;
-        --globe-submuted: #64748b;
-        --globe-hint: #64748b;
-        --globe-accent: #e11d48;
-        --globe-btn-bg: rgba(15, 23, 42, .04);
-        --globe-btn-border: rgba(225, 29, 72, .32);
-        --globe-dot-idle: #cbd5e1;
-        --globe-card-bg: rgba(255, 255, 255, .72);
-        box-shadow: 0 14px 36px rgba(15, 23, 42, .08);
-    }
-}
-
-.light .calendar-globe-section,
-[data-theme="light"] .calendar-globe-section {
-    --globe-bg: radial-gradient(ellipse at 55% 42%, rgba(226, 238, 252, .92), rgba(244, 247, 251, .98) 72%);
-    --globe-border: rgba(15, 23, 42, .11);
-    --globe-text: #0f172a;
-    --globe-muted: #475569;
-    --globe-submuted: #64748b;
-    --globe-hint: #64748b;
-    --globe-accent: #e11d48;
-    --globe-btn-bg: rgba(15, 23, 42, .04);
-    --globe-btn-border: rgba(225, 29, 72, .32);
-    --globe-dot-idle: #cbd5e1;
-    --globe-card-bg: rgba(255, 255, 255, .72);
+body.light-mode .calendar-globe-section {
     box-shadow: 0 14px 36px rgba(15, 23, 42, .08);
 }
 
@@ -166,9 +156,9 @@
 }
 
 .calendar-globe-controls button {
-    color: var(--globe-accent);
-    background: var(--globe-btn-bg);
-    border: 1px solid var(--globe-btn-border);
+    color: #ffffff;
+    background: var(--globe-accent);
+    border: 1px solid var(--globe-accent);
     border-radius: 50%;
     width: 36px;
     height: 36px;
@@ -179,11 +169,13 @@
 }
 
 .calendar-globe-controls button:hover {
-    background: rgba(255, 52, 72, .14);
-    border-color: var(--globe-accent);
+    background: var(--globe-accent-hover);
+    border-color: var(--globe-accent-hover);
 }
 
 .calendar-globe-controls button:active {
+    background: var(--globe-accent-active);
+    border-color: var(--globe-accent-active);
     transform: scale(.95);
 }
 
@@ -203,6 +195,10 @@
     background: var(--globe-dot-idle) !important;
 }
 
+.globe-dot:hover {
+    background: var(--globe-accent-hover) !important;
+}
+
 .globe-dot.active {
     background: var(--globe-accent) !important;
     box-shadow: 0 0 10px rgba(255, 52, 72, .65) !important;
@@ -219,10 +215,10 @@
 
 .globe-auto,
 .globe-map-toggle {
-    border: 1px solid var(--globe-btn-border);
+    border: 1px solid var(--globe-accent);
     border-radius: 20px;
     padding: 8px 13px;
-    background: var(--globe-btn-bg);
+    background: transparent;
     color: var(--globe-accent);
     font-size: 10px;
     font-weight: 700;
@@ -231,11 +227,17 @@
     transition: background .2s, color .2s, border-color .2s;
 }
 
-.globe-auto.active,
-.globe-map-toggle.active {
+.globe-auto:hover,
+.globe-map-toggle:hover {
     background: var(--globe-accent);
     color: #ffffff;
-    border-color: var(--globe-accent);
+}
+
+.globe-auto.active,
+.globe-map-toggle.active {
+    background: var(--globe-accent-active);
+    color: #ffffff;
+    border-color: var(--globe-accent-active);
 }
 
 .globe-flight-status {
@@ -323,6 +325,37 @@
     background: linear-gradient(90deg, rgba(255, 52, 72, .09), transparent);
 }
 
+.calendar-year-menu {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.calendar-year-button {
+    padding: 8px 20px;
+    border: 1px solid #e10600;
+    border-radius: 999px;
+    background: transparent;
+    color: #e10600;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .2s, color .2s;
+}
+
+.calendar-year-button:hover {
+    background: rgba(225, 6, 0, .12);
+}
+
+.calendar-year-button.active {
+    background: #e10600;
+    color: #ffffff;
+}
+
+.calendar-year-button.active:hover {
+    background: #c20500;
+}
+
 @media (max-width: 700px) {
     .calendar-globe-section {
         margin: 18px 0 26px;
@@ -400,7 +433,8 @@
 @media (prefers-reduced-motion: reduce) {
     .calendar-globe-controls button,
     .globe-auto,
-    .globe-map-toggle {
+    .globe-map-toggle,
+    .calendar-year-button {
         transition: none;
     }
 }

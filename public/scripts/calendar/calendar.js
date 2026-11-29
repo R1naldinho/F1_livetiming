@@ -2,10 +2,74 @@ class CalendarUI {
     constructor(containerId = "calendar") {
         this.container = document.getElementById(containerId);
         this.data = null;
+        this.datasets = new Map();
         this.f1Circuits = [];
         this.geoJsonCache = new Map();
         this.countdownInterval = null;
         this.globe = null;
+    }
+
+    async fetchNextCalendar() {
+        try {
+            const res = await fetch("/api/calendar/next");
+            if (!res.ok) return null;
+            const data = await res.json();
+            return data && Array.isArray(data.races) && data.races.length
+                ? data
+                : null;
+        } catch {
+            return null;
+        }
+    }
+
+    async init() {
+        if (!this.container) return;
+        try {
+            const [response, nextData] = await Promise.all([
+                fetch("/api/calendar"),
+                this.fetchNextCalendar(),
+                this.loadCircuits(),
+            ]);
+            if (!response.ok) throw new Error("Network response was not ok");
+            this.data = await response.json();
+            this.datasets.set(this.data.year, this.data);
+            if (nextData) this.datasets.set(nextData.year, nextData);
+            this.render();
+        } catch (error) {
+            this.renderError(error);
+        }
+    }
+
+    selectYear(year) {
+        const data = this.datasets.get(year);
+        if (!data || data === this.data) return;
+        this.data = data;
+        this.render();
+    }
+
+    createYearMenu() {
+        if (this.datasets.size < 2) return null;
+
+        const menu = document.createElement("nav");
+        menu.className = "calendar-year-menu";
+
+        [...this.datasets.keys()]
+            .sort((a, b) => a - b)
+            .forEach((year) => {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "calendar-year-button";
+                button.textContent = year;
+
+                const isActive = this.data.year === year;
+                if (isActive) button.classList.add("active");
+                button.setAttribute("aria-pressed", String(isActive));
+
+                button.addEventListener("click", () => this.selectYear(year));
+                menu.appendChild(button);
+            });
+
+        return menu;
     }
 
     async loadCircuits() {
@@ -29,8 +93,11 @@ class CalendarUI {
             circuitEntry.geometry ||
             circuitEntry.trackGeoJson ||
             circuitEntry.track ||
-            (circuitEntry.type && circuitEntry.coordinates ? circuitEntry : null) ||
-            (circuitEntry.type === "FeatureCollection" || circuitEntry.type === "Feature"
+            (circuitEntry.type && circuitEntry.coordinates
+                ? circuitEntry
+                : null) ||
+            (circuitEntry.type === "FeatureCollection" ||
+            circuitEntry.type === "Feature"
                 ? circuitEntry
                 : null);
 
@@ -58,21 +125,6 @@ class CalendarUI {
         return null;
     }
 
-    async init() {
-        if (!this.container) return;
-        try {
-            const [response] = await Promise.all([
-                fetch("/api/calendar"),
-                this.loadCircuits()
-            ]);
-            if (!response.ok) throw new Error("Network response was not ok");
-            this.data = await response.json();
-            this.render();
-        } catch (error) {
-            this.renderError(error);
-        }
-    }
-
     renderError(error) {
         if (this.countdownInterval) clearInterval(this.countdownInterval);
         this.container.textContent = "";
@@ -97,6 +149,9 @@ class CalendarUI {
         const header = document.createElement("div");
         header.className = "calendar-header";
 
+        const yearMenu = this.createYearMenu();
+        if (yearMenu) header.appendChild(yearMenu);
+
         const title = document.createElement("h1");
         title.className = "calendar-title";
         title.textContent = `F1 ${this.data.year || ""} Race Calendar`;
@@ -107,22 +162,22 @@ class CalendarUI {
 
         if (activeRaceIndex !== -1) {
             this.container.appendChild(
-                this.createHeroNextRace(this.data.races[activeRaceIndex])
+                this.createHeroNextRace(this.data.races[activeRaceIndex]),
             );
         }
 
         this.createGlobeSection();
 
-        const standardRaces = this.data.races.filter(r => !r.isTesting);
-        const testingRaces = this.data.races.filter(r => r.isTesting);
+        const standardRaces = this.data.races.filter((r) => !r.isTesting);
+        const testingRaces = this.data.races.filter((r) => r.isTesting);
 
         const grid = document.createElement("div");
         grid.className = "calendar-grid";
 
-        standardRaces.forEach(race => {
+        standardRaces.forEach((race) => {
             const originalIndex = this.data.races.indexOf(race);
             grid.appendChild(
-                this.createRaceCard(race, originalIndex === activeRaceIndex)
+                this.createRaceCard(race, originalIndex === activeRaceIndex),
             );
         });
 
@@ -140,10 +195,13 @@ class CalendarUI {
             const testingGrid = document.createElement("div");
             testingGrid.className = "calendar-grid testing-grid";
 
-            testingRaces.forEach(race => {
+            testingRaces.forEach((race) => {
                 const originalIndex = this.data.races.indexOf(race);
                 testingGrid.appendChild(
-                    this.createRaceCard(race, originalIndex === activeRaceIndex)
+                    this.createRaceCard(
+                        race,
+                        originalIndex === activeRaceIndex,
+                    ),
                 );
             });
 
@@ -159,15 +217,21 @@ class CalendarUI {
         const target = geo.type === "Feature" ? geo.geometry : geo;
         if (!target) return lines;
 
-        if (target.type === "FeatureCollection" && Array.isArray(target.features)) {
-            target.features.forEach(f => {
+        if (
+            target.type === "FeatureCollection" &&
+            Array.isArray(target.features)
+        ) {
+            target.features.forEach((f) => {
                 lines.push(...this.extractGeoJsonLines(f));
             });
             return lines;
         }
 
-        if (target.type === "GeometryCollection" && Array.isArray(target.geometries)) {
-            target.geometries.forEach(g => {
+        if (
+            target.type === "GeometryCollection" &&
+            Array.isArray(target.geometries)
+        ) {
+            target.geometries.forEach((g) => {
                 lines.push(...this.extractGeoJsonLines(g));
             });
             return lines;
@@ -175,18 +239,27 @@ class CalendarUI {
 
         if (target.type === "LineString" && Array.isArray(target.coordinates)) {
             lines.push(target.coordinates);
-        } else if (target.type === "MultiLineString" && Array.isArray(target.coordinates)) {
-            target.coordinates.forEach(ring => {
+        } else if (
+            target.type === "MultiLineString" &&
+            Array.isArray(target.coordinates)
+        ) {
+            target.coordinates.forEach((ring) => {
                 if (Array.isArray(ring)) lines.push(ring);
             });
-        } else if (target.type === "Polygon" && Array.isArray(target.coordinates)) {
-            target.coordinates.forEach(ring => {
+        } else if (
+            target.type === "Polygon" &&
+            Array.isArray(target.coordinates)
+        ) {
+            target.coordinates.forEach((ring) => {
                 if (Array.isArray(ring)) lines.push(ring);
             });
-        } else if (target.type === "MultiPolygon" && Array.isArray(target.coordinates)) {
-            target.coordinates.forEach(poly => {
+        } else if (
+            target.type === "MultiPolygon" &&
+            Array.isArray(target.coordinates)
+        ) {
+            target.coordinates.forEach((poly) => {
                 if (Array.isArray(poly)) {
-                    poly.forEach(ring => {
+                    poly.forEach((ring) => {
                         if (Array.isArray(ring)) lines.push(ring);
                     });
                 }
@@ -202,8 +275,8 @@ class CalendarUI {
         let minLat = Infinity;
         let maxLat = -Infinity;
 
-        lines.forEach(ring => {
-            ring.forEach(c => {
+        lines.forEach((ring) => {
+            ring.forEach((c) => {
                 if (Array.isArray(c) && c.length >= 2) {
                     const lon = Number(c[0]);
                     const lat = Number(c[1]);
@@ -226,12 +299,13 @@ class CalendarUI {
             maxLat,
             centerLon: (minLon + maxLon) / 2,
             centerLat: (minLat + maxLat) / 2,
-            spanDeg: Math.max(maxLon - minLon, maxLat - minLat)
+            spanDeg: Math.max(maxLon - minLon, maxLat - minLat),
         };
     }
 
     findMatchingCircuitMeta(raceItem) {
-        if (!Array.isArray(this.f1Circuits) || !this.f1Circuits.length) return null;
+        if (!Array.isArray(this.f1Circuits) || !this.f1Circuits.length)
+            return null;
 
         const raceName = (
             raceItem.race.circuitOfficialName ||
@@ -244,7 +318,10 @@ class CalendarUI {
         let bestDist = Infinity;
         for (const c of this.f1Circuits) {
             if (typeof c.lat === "number" && typeof c.lon === "number") {
-                const dist = Math.hypot(c.lat - raceItem.lat, c.lon - raceItem.lon);
+                const dist = Math.hypot(
+                    c.lat - raceItem.lat,
+                    c.lon - raceItem.lon,
+                );
                 if (dist < bestDist) {
                     bestDist = dist;
                     best = c;
@@ -254,18 +331,26 @@ class CalendarUI {
         if (best && bestDist < 0.6) return best;
 
         return (
-            this.f1Circuits.find(c => {
+            this.f1Circuits.find((c) => {
                 const cName = (c.name || "").toLowerCase();
                 const cLoc = (c.location || "").toLowerCase();
                 return (
-                    (cName && raceName && (raceName.includes(cName) || cName.includes(raceName))) ||
-                    (cLoc && raceLoc && (cLoc.includes(raceLoc) || raceLoc.includes(cLoc)))
+                    (cName &&
+                        raceName &&
+                        (raceName.includes(cName) ||
+                            cName.includes(raceName))) ||
+                    (cLoc &&
+                        raceLoc &&
+                        (cLoc.includes(raceLoc) || raceLoc.includes(cLoc)))
                 );
             }) || null
         );
     }
 
     createGlobeSection() {
+        if (this.globe && typeof this.globe.stop === "function") {
+            this.globe.stop();
+        }
         const globe = new CalendarGlobe(this);
         this.globe = globe;
         this.container.appendChild(globe.build());
@@ -291,10 +376,9 @@ class CalendarUI {
 
         const location = document.createElement("div");
         location.className = "hero-location";
-        location.textContent = [
-            race.circuitLocation,
-            race.country
-        ].filter(Boolean).join(", ") || "Location TBD";
+        location.textContent =
+            [race.circuitLocation, race.country].filter(Boolean).join(", ") ||
+            "Location TBD";
 
         content.appendChild(location);
 
@@ -303,8 +387,7 @@ class CalendarUI {
             : [];
 
         const nextSession = sessions.find(
-            s => s.startTime &&
-            new Date(s.startTime).getTime() > Date.now()
+            (s) => s.startTime && new Date(s.startTime).getTime() > Date.now(),
         );
 
         const countdown = document.createElement("div");
@@ -332,25 +415,20 @@ class CalendarUI {
             if (!nextSession) {
                 countdownValue.textContent = "Schedule unavailable";
             } else if (diff <= 0) {
-                countdownValue.textContent =
-                    "SESSION IN PROGRESS / COMPLETED";
+                countdownValue.textContent = "SESSION IN PROGRESS / COMPLETED";
             } else {
                 const days = Math.floor(diff / 86400000);
-                const hours = Math.floor(diff % 86400000 / 3600000);
-                const minutes = Math.floor(diff % 3600000 / 60000);
-                const seconds = Math.floor(diff % 60000 / 1000);
+                const hours = Math.floor((diff % 86400000) / 3600000);
+                const minutes = Math.floor((diff % 3600000) / 60000);
+                const seconds = Math.floor((diff % 60000) / 1000);
 
-                countdownValue.textContent =
-                    `${days}d ${hours}h ${minutes}m ${seconds}s`;
+                countdownValue.textContent = `${days}d ${hours}h ${minutes}m ${seconds}s`;
             }
         };
 
         updateCountdown();
 
-        this.countdownInterval = setInterval(
-            updateCountdown,
-            1000
-        );
+        this.countdownInterval = setInterval(updateCountdown, 1000);
 
         content.appendChild(countdown);
         hero.appendChild(content);
@@ -364,7 +442,7 @@ class CalendarUI {
         schedule.appendChild(scheduleTitle);
 
         if (sessions.length) {
-            sessions.forEach(session => {
+            sessions.forEach((session) => {
                 const row = document.createElement("div");
                 row.className = "hero-session-row";
 
@@ -382,12 +460,12 @@ class CalendarUI {
                 date.textContent =
                     d && !Number.isNaN(d.getTime())
                         ? d.toLocaleString([], {
-                            weekday: "short",
-                            day: "2-digit",
-                            month: "short",
-                            hour: "2-digit",
-                            minute: "2-digit"
-                        })
+                              weekday: "short",
+                              day: "2-digit",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                          })
                         : "TBD";
 
                 if (nextSession === session) {
@@ -417,7 +495,7 @@ class CalendarUI {
         const now = new Date();
 
         const upcoming = race.sessions.find(
-            s => s.startTime && new Date(s.startTime) > now
+            (s) => s.startTime && new Date(s.startTime) > now,
         );
 
         return upcoming || race.sessions[race.sessions.length - 1];
@@ -426,7 +504,7 @@ class CalendarUI {
     findActiveOrNextRaceIndex(races) {
         const now = new Date();
 
-        const upcomingIndex = races.findIndex(race => {
+        const upcomingIndex = races.findIndex((race) => {
             if (race.isNext || race.isCurrent || race.isLive) return true;
 
             if (Array.isArray(race.sessions) && race.sessions.length > 0) {
@@ -445,7 +523,7 @@ class CalendarUI {
 
         return upcomingIndex !== -1
             ? upcomingIndex
-            : races.findIndex(r => !r.isTesting);
+            : races.findIndex((r) => !r.isTesting);
     }
 
     createRaceCard(race, isNextOrCurrent = false) {
@@ -483,10 +561,9 @@ class CalendarUI {
         const location = document.createElement("div");
         location.className = "race-location";
 
-        location.textContent = [
-            race.circuitLocation,
-            race.country
-        ].filter(Boolean).join(", ") || "Location TBD";
+        location.textContent =
+            [race.circuitLocation, race.country].filter(Boolean).join(", ") ||
+            "Location TBD";
 
         card.appendChild(location);
 
@@ -507,34 +584,22 @@ class CalendarUI {
         const detailsGrid = document.createElement("div");
         detailsGrid.className = "race-details-grid";
 
-        this.addDetailItem(
-            detailsGrid,
-            "Circuit",
-            race.circuitOfficialName
-        );
+        this.addDetailItem(detailsGrid, "Circuit", race.circuitOfficialName);
 
-        this.addDetailItem(
-            detailsGrid,
-            "Type",
-            race.circuitType
-        );
+        this.addDetailItem(detailsGrid, "Type", race.circuitType);
 
         this.addDetailItem(
             detailsGrid,
             "Length",
-            race.trackLengthKm ? `${race.trackLengthKm} km` : null
+            race.trackLengthKm ? `${race.trackLengthKm} km` : null,
         );
 
-        this.addDetailItem(
-            detailsGrid,
-            "Laps",
-            race.laps
-        );
+        this.addDetailItem(detailsGrid, "Laps", race.laps);
 
         this.addDetailItem(
             detailsGrid,
             "Distance",
-            race.distanceKm ? `${race.distanceKm} km` : null
+            race.distanceKm ? `${race.distanceKm} km` : null,
         );
 
         if (race.fastestLap && typeof race.fastestLap === "object") {
@@ -544,11 +609,7 @@ class CalendarUI {
                 const info = [driver, season].filter(Boolean).join(", ");
                 const lapStr = info ? `${time} (${info})` : time;
 
-                this.addDetailItem(
-                    detailsGrid,
-                    "Lap Record",
-                    lapStr
-                );
+                this.addDetailItem(detailsGrid, "Lap Record", lapStr);
             }
         }
 
@@ -566,7 +627,7 @@ class CalendarUI {
             const sessionsList = document.createElement("div");
             sessionsList.className = "sessions-list";
 
-            race.sessions.forEach(session => {
+            race.sessions.forEach((session) => {
                 if (!session) return;
 
                 const sessionRow = document.createElement("div");
@@ -579,7 +640,7 @@ class CalendarUI {
                 const timeSpan = document.createElement("span");
                 timeSpan.className = "session-time";
                 timeSpan.textContent = this.formatSessionTime(
-                    session.startTime
+                    session.startTime,
                 );
 
                 sessionRow.append(nameSpan, timeSpan);
@@ -620,7 +681,7 @@ class CalendarUI {
 
         return date.toLocaleTimeString([], {
             hour: "2-digit",
-            minute: "2-digit"
+            minute: "2-digit",
         });
     }
 }

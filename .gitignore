@@ -8,5 +8,6 @@ public/test/
 *.log
 
 cookieExtension
+cookieScript
 
 #  .\push.bat ""
