@@ -4,74 +4,151 @@ class TyreStrategyUI {
     }
 
     prepareTyreDataset(dataset) {
-        const totalLaps = this.ui.getMaxSessionLaps(dataset);
-        const useFuelCorrection = this.ui.sessionType === "race";
-        const all = [];
+    const totalLaps = this.ui.getMaxSessionLaps(dataset);
+    const isRace = this.ui.sessionType === "race";
 
-        Object.values(dataset).forEach((driver) => {
-            (driver.laps || []).forEach((lap) => {
-                if (
-                    !Number.isFinite(Number(lap.lapTime)) ||
-                    Number(lap.lapTime) <= 0
-                )
-                    return;
-                lap.rawLapTime = Number(lap.lapTime);
-                lap.fuelKgRemaining = useFuelCorrection
-                    ? this.getFuelRemaining(lap.lap, totalLaps)
-                    : 0;
-                lap.fuelCorrection = lap.fuelKgRemaining * 0.03;
-                lap.fuelCorrectedLapTime = lap.rawLapTime - lap.fuelCorrection;
-                lap.lapTime = lap.fuelCorrectedLapTime;
-                lap.isFirstRaceLap = Number(lap.lap) === 1;
-                lap.isExcludedWarmup =
-                    lap.isFirstRaceLap ||
-                    Boolean(lap.isPitOut) ||
-                    Boolean(lap.isWarmupLap) ||
-                    Boolean(lap.isPitIn);
+    Object.values(dataset).forEach((driver) => {
+        (driver.laps || []).forEach((lap) => {
+            const raw = Number.isFinite(lap.rawLapTime)
+                ? lap.rawLapTime
+                : Number(lap.lapTime);
+
+            if (!Number.isFinite(raw) || raw <= 0) return;
+
+            lap.rawLapTime = raw;
+            lap.lapTime = raw;
+            lap.fuelKgRemaining = isRace
+                ? this.getFuelRemaining(lap.lap, totalLaps)
+                : 0;
+            lap.isFirstRaceLap = Number(lap.lap) === 1;
+            lap.isExcludedWarmup =
+                lap.isFirstRaceLap ||
+                Boolean(lap.isPitOut) ||
+                Boolean(lap.isWarmupLap) ||
+                Boolean(lap.isPitIn);
+            lap.stintBestLap = null;
+            lap.is107Valid = false;
+            lap.isCleanLap = false;
+            lap.isValidPaceLap = false;
+        });
+    });
+
+    Object.values(dataset).forEach((driver) => {
+        const byStint = {};
+
+        (driver.laps || []).forEach((lap) => {
+            const key = `${lap.stint}`;
+            if (!byStint[key]) byStint[key] = [];
+            if (
+                !lap.isExcludedWarmup &&
+                Number.isFinite(lap.lapTime) &&
+                lap.lapTime > 0
+            )
+                byStint[key].push(lap);
+        });
+
+        Object.values(byStint).forEach((stintLaps) => {
+            if (!stintLaps.length) return;
+            const best = Math.min(...stintLaps.map((lap) => lap.lapTime));
+            const threshold = best * 1.07;
+            stintLaps.forEach((lap) => {
+                lap.stintBestLap = best;
+                lap.stint107Threshold = threshold;
+                lap.is107Valid = lap.lapTime <= threshold;
+                lap.isCleanLap = lap.is107Valid && !lap.isExcludedWarmup;
+                lap.isValidPaceLap = lap.isCleanLap;
+            });
+        });
+    });
+
+    Object.values(dataset).forEach((driver) => {
+        (driver.laps || []).forEach((lap) => {
+            if (!lap.stintBestLap) {
                 lap.is107Valid = false;
                 lap.isCleanLap = false;
                 lap.isValidPaceLap = false;
-                all.push(lap);
-            });
+            }
         });
+    });
 
-        Object.values(dataset).forEach((driver) => {
-            const byStint = {};
-            (driver.laps || []).forEach((lap) => {
-                const key = `${lap.stint}`;
-                if (!byStint[key]) byStint[key] = [];
-                if (
-                    !lap.isExcludedWarmup &&
-                    Number.isFinite(lap.lapTime) &&
-                    lap.lapTime > 0
-                )
-                    byStint[key].push(lap);
-            });
+    this.paceModel = isRace
+        ? this.ui.analytics.estimatePaceModel(dataset, totalLaps)
+        : {
+              trendPerLap: 0,
+              source: "none",
+              samples: 0,
+              drivers: 0,
+              driverEffects: {},
+          };
 
-            Object.values(byStint).forEach((stintLaps) => {
-                if (!stintLaps.length) return;
-                const best = Math.min(...stintLaps.map((lap) => lap.lapTime));
-                const threshold = best * 1.07;
-                stintLaps.forEach((lap) => {
-                    lap.stintBestLap = best;
-                    lap.stint107Threshold = threshold;
-                    lap.is107Valid = lap.lapTime <= threshold;
-                    lap.isCleanLap = lap.is107Valid && !lap.isExcludedWarmup;
-                    lap.isValidPaceLap = lap.isCleanLap;
-                });
-            });
+    this.ui.analytics.setPaceModel(this.paceModel);
+
+    Object.entries(dataset).forEach(([driverId, driver]) => {
+        const effect = Number(this.paceModel.driverEffects[driverId]) || 0;
+
+        (driver.laps || []).forEach((lap) => {
+            if (!Number.isFinite(lap.rawLapTime)) return;
+            lap.fuelCorrection =
+                -this.paceModel.trendPerLap *
+                Math.max(0, totalLaps - Number(lap.lap));
+            lap.fuelCorrectedLapTime = lap.rawLapTime - lap.fuelCorrection;
+            lap.lapTime = lap.fuelCorrectedLapTime;
+            lap.driverPaceEffect = effect;
+            lap.normalizedLapTime = lap.fuelCorrectedLapTime - effect;
         });
+    });
+}
 
-        Object.values(dataset).forEach((driver) => {
-            (driver.laps || []).forEach((lap) => {
-                if (!lap.stintBestLap) {
-                    lap.is107Valid = false;
-                    lap.isCleanLap = false;
-                    lap.isValidPaceLap = false;
-                }
-            });
-        });
+getCorrectionNote() {
+    const base =
+        "Lap 1 and pit-in/out laps excluded. Each driver-stint uses its own 107% reference.";
+    const model = this.paceModel;
+
+    if (!model || model.source === "none") {
+        return `${base} Fuel correction is not applied to non-race sessions.`;
     }
+
+    const rate = Math.abs(model.trendPerLap).toFixed(3);
+
+    if (model.source === "estimated") {
+        return `${base} Race pace is corrected with an estimated trend of ${rate} s/lap (fuel burn and track evolution, ${model.samples} laps, ${model.drivers} drivers) and driver pace offsets are removed from the age curves.`;
+    }
+
+    return `${base} Race pace is corrected with a default trend of ${rate} s/lap (110 kg at 0.03 s/kg) because the regression had too few laps or returned an implausible value.`;
+}
+
+formatShape(shape) {
+    const labels = {
+        GRAINING_LIKE: "Graining-like",
+        CLIFF_LIKE: "Cliff / blistering-like",
+        LINEAR_WEAR: "Linear wear",
+        FLAT_OR_IMPROVING: "Flat / improving",
+        INSUFFICIENT_DATA: "Insufficient data",
+    };
+    const label = labels[shape?.type] || "N/A";
+
+    if (shape?.type === "GRAINING_LIKE") {
+        return `${label}: +${shape.peakDelta.toFixed(2)} s at age ${shape.peakAge}, recovers ${shape.recovery.toFixed(2)} s`;
+    }
+
+    return label;
+}
+
+getPiecewiseSegments(data) {
+    if (!data.piecewise || !data.piecewise.hasKnee || !data.ageCurve.length) {
+        return [];
+    }
+
+    const first = data.ageCurve[0].x;
+    const last = data.ageCurve[data.ageCurve.length - 1].x;
+
+    return [first, data.piecewise.knotAge, last]
+        .filter((x) => x >= first && x <= last)
+        .map((x) => ({
+            x,
+            y: this.ui.analytics.evaluatePiecewise(data.piecewise, x),
+        }));
+}
 
     getFuelRemaining(raceLap, totalLaps) {
         const lap = Number(raceLap);
@@ -154,54 +231,78 @@ class TyreStrategyUI {
     }
 
     getTyreDegradationStats() {
-        const groups = this.ui.getTyreCompoundData();
-        const result = {};
-        Object.entries(groups).forEach(([compound, laps]) => {
-            if (laps.length < 3) return;
-            const points = laps
+    const groups = this.ui.getTyreCompoundData();
+    const analytics = this.ui.analytics;
+    const result = {};
+    const cliffs = {};
+
+    Object.entries(groups).forEach(([compound, laps]) => {
+        if (laps.length < 3) return;
+
+        const toPoints = (key) =>
+            laps
                 .map((lap) => ({
                     x: Number(lap.tyreAge),
-                    y: Number(lap.lapTime),
+                    y: Number(lap[key] ?? lap.lapTime),
                 }))
                 .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-            const regression = this.calculateTyreRegression(points);
-            const smooth = this.lowess(points);
-            if (!regression) return;
-            const atAge = (age) => {
-                if (!smooth.length)
-                    return regression.intercept + regression.slope * age;
-                let nearest = smooth.reduce(
-                    (best, point) =>
-                        Math.abs(point.x - age) < Math.abs(best.x - age)
-                            ? point
-                            : best,
-                    smooth[0],
-                );
-                return nearest.y;
-            };
-            const ages = points.map((p) => p.x);
-            result[compound] = {
-                compound,
-                samples: points.length,
-                drivers: new Set(laps.map((lap) => lap.driverId)).size,
-                stints: new Set(
-                    laps.map((lap) => `${lap.driverId}-${lap.stint}`),
-                ).size,
-                bestLap: Math.min(...points.map((p) => p.y)),
-                average:
-                    points.reduce((sum, p) => sum + p.y, 0) / points.length,
-                medianAge: this.ui.calculatePercentile(ages, 50),
-                degradationPerLap: regression.slope,
-                lowess: smooth,
-                paceAt1: atAge(1),
-                paceAt5: atAge(5),
-                paceAt10: atAge(10),
-                ageMin: Math.min(...ages),
-                ageMax: Math.max(...ages),
-            };
-        });
-        return result;
-    }
+
+        const points = toPoints("lapTime");
+        const normalizedPoints = toPoints("normalizedLapTime");
+        const rawRegression = this.calculateTyreRegression(points);
+        const normalizedRegression =
+            this.calculateTyreRegression(normalizedPoints);
+        if (!rawRegression || !normalizedRegression) return;
+
+        const smooth = this.lowess(points);
+        const ageCurve = analytics.buildAgeCurve(laps);
+        const piecewise = analytics.fitPiecewiseLinear(normalizedPoints);
+        const shape = analytics.classifyDegradationShape(ageCurve, piecewise);
+        const cliffAge = analytics.extractCliffAge(piecewise);
+        if (cliffAge !== null) cliffs[compound] = cliffAge;
+
+        const atAge = (age) => {
+            if (!smooth.length)
+                return rawRegression.intercept + rawRegression.slope * age;
+            return smooth.reduce(
+                (best, point) =>
+                    Math.abs(point.x - age) < Math.abs(best.x - age)
+                        ? point
+                        : best,
+                smooth[0],
+            ).y;
+        };
+
+        const ages = points.map((p) => p.x);
+        result[compound] = {
+            compound,
+            samples: points.length,
+            drivers: new Set(laps.map((lap) => lap.driverId)).size,
+            stints: new Set(
+                laps.map((lap) => `${lap.driverId}-${lap.stint}`),
+            ).size,
+            bestLap: Math.min(...points.map((p) => p.y)),
+            average: points.reduce((sum, p) => sum + p.y, 0) / points.length,
+            medianAge: this.ui.calculatePercentile(ages, 50),
+            degradationPerLap: normalizedRegression.slope,
+            rawDegradationPerLap: rawRegression.slope,
+            lowess: smooth,
+            ageCurve,
+            piecewise,
+            shape,
+            cliffAge,
+            paceAt1: atAge(1),
+            paceAt5: atAge(5),
+            paceAt10: atAge(10),
+            ageMin: Math.min(...ages),
+            ageMax: Math.max(...ages),
+        };
+    });
+
+    analytics.setMeasuredCliffs(cliffs);
+
+    return result;
+}
 
     render(contentContainer) {
         const dataset = this.ui.getDataset();
@@ -234,6 +335,14 @@ class TyreStrategyUI {
                             (p) => Number.isFinite(p.x) && Number.isFinite(p.y),
                         ),
                 );
+                const latent = this.ui.analytics.kalmanSmoothStint(
+    clean
+        .map((lap) => ({
+            x: Number(lap.tyreAge),
+            y: Number(lap.lapTime),
+        }))
+        .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)),
+);
                 stints.push({
                     driverId,
                     driver: driver.driverName,
@@ -251,6 +360,7 @@ class TyreStrategyUI {
                     startAge: stint.startTyreAge,
                     endAge: stint.endTyreAge,
                     isNew: stint.isNew,
+                    latentDegradation: latent ? latent.meanSlope : null,
                 });
             });
         });
@@ -265,10 +375,7 @@ class TyreStrategyUI {
 
         const note = document.createElement("div");
         note.className = "ui-card-subtitle";
-        note.textContent =
-            this.ui.sessionType === "race"
-                ? "Lap 1 and pit-in/out laps excluded. Each driver-stint uses its own 107% reference. Race pace is corrected for an assumed 110 kg → 0 kg fuel load at 0.03 s/kg."
-                : "Lap 1 and pit-in/out laps excluded. Each driver-stint uses its own 107% reference. Fuel correction is not applied to non-race sessions.";
+        note.textContent = this.getCorrectionNote();
         card.appendChild(note);
 
         const kpis = document.createElement("div");
@@ -395,16 +502,18 @@ class TyreStrategyUI {
         table.className = "stint-stats-table";
         table.appendChild(
             this.ui.createTableHead([
-                "Compound",
-                "Samples",
-                "Stints",
-                "Drivers",
-                "Pace @ Age 1",
-                "Pace @ Age 5",
-                "Pace @ Age 10",
-                "Degradation",
-                "Age Range",
-            ]),
+    "Compound",
+    "Samples",
+    "Stints",
+    "Drivers",
+    "Pace @ Age 1",
+    "Pace @ Age 5",
+    "Pace @ Age 10",
+    "Degradation",
+    "Cliff @",
+    "Wear Shape",
+    "Age Range",
+]),
         );
         const tbody = document.createElement("tbody");
         entries.forEach((data) => {
@@ -429,7 +538,13 @@ class TyreStrategyUI {
                 row,
                 `${data.degradationPerLap.toFixed(3)} s/lap`,
             );
-            this.ui.appendCell(row, `${data.ageMin}–${data.ageMax}`);
+            this.ui.appendCell(row, `${data.degradationPerLap.toFixed(3)} s/lap`);
+this.ui.appendCell(
+    row,
+    data.cliffAge !== null ? `Age ${data.cliffAge}` : "None",
+);
+this.ui.appendCell(row, this.formatShape(data.shape));
+this.ui.appendCell(row, `${data.ageMin}–${data.ageMax}`);
             tbody.appendChild(row);
         });
         table.appendChild(tbody);
@@ -469,6 +584,7 @@ class TyreStrategyUI {
                 "Best",
                 "Average",
                 "Degradation",
+                "Latent Deg.",
                 "Tyre Age",
             ]),
         );
@@ -492,6 +608,12 @@ class TyreStrategyUI {
                     ? `${stint.degradation.toFixed(3)} s/lap`
                     : "N/A",
             );
+            this.ui.appendCell(
+    row,
+    stint.latentDegradation !== null && stint.latentDegradation !== undefined
+        ? `${stint.latentDegradation.toFixed(3)} s/lap`
+        : "N/A",
+);
             this.ui.appendCell(row, `${stint.startAge}–${stint.endAge}`);
             tbody.appendChild(row);
         });
@@ -678,64 +800,88 @@ class TyreStrategyUI {
     }
 
     renderCompoundAgeChart(stats) {
-        const canvas = document.getElementById("compoundAgeChart");
-        if (!canvas) return;
-        const datasets = [];
-        Object.entries(stats).forEach(([compound, data]) =>
+    const canvas = document.getElementById("compoundAgeChart");
+    if (!canvas) return;
+    const datasets = [];
+
+    Object.entries(stats).forEach(([compound, data]) => {
+        const color = this.ui.getTyreCompoundColor(compound);
+
+        datasets.push({
+            label: compound,
+            data: data.ageCurve,
+            borderColor: color,
+            backgroundColor: color,
+            pointRadius: 3,
+            borderWidth: 3,
+            tension: 0.15,
+        });
+
+        const segments = this.getPiecewiseSegments(data);
+
+        if (segments.length) {
             datasets.push({
-                label: compound,
-                data: data.lowess,
-                borderColor: this.ui.getTyreCompoundColor(compound),
-                backgroundColor: this.ui.getTyreCompoundColor(compound),
-                pointRadius: 2,
-                borderWidth: 3,
-                tension: 0.15,
-            }),
-        );
-        this.ui.charts.compoundAge = new Chart(canvas, {
-            type: "line",
-            data: { datasets },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                parsing: false,
-                interaction: {
-                    mode: "index",
-                    axis: "x",
-                    intersect: false,
+                label: `${compound} fit`,
+                data: segments,
+                borderColor: color,
+                backgroundColor: color,
+                borderDash: [6, 4],
+                borderWidth: 1.5,
+                pointRadius: 0,
+            });
+        }
+    });
+
+    this.ui.charts.compoundAge = new Chart(canvas, {
+        type: "line",
+        data: { datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            parsing: false,
+            interaction: {
+                mode: "nearest",
+                axis: "x",
+                intersect: false,
+            },
+            scales: {
+                x: {
+                    type: "linear",
+                    title: { display: true, text: "Tyre Life (laps)" },
                 },
-                scales: {
-                    x: {
-                        type: "linear",
-                        title: { display: true, text: "Tyre Life (laps)" },
+                y: {
+                    title: {
+                        display: true,
+                        text: "Fuel-corrected, driver-normalized lap time",
                     },
-                    y: {
-                        title: {
-                            display: true,
-                            text: "Fuel-corrected lap time",
-                        },
-                        ticks: {
-                            callback: (value) =>
-                                this.ui.formatSecondsToLapTime(value),
-                        },
+                    ticks: {
+                        callback: (value) =>
+                            this.ui.formatSecondsToLapTime(value),
                     },
-                },
-                plugins: {
-                    legend: { labels: { color: "rgba(148,158,174,0.9)" } },
-                    tooltip: {
-                        callbacks: {
-                            label: (context) => {
-                                const label = context.dataset.label || "";
-                                const val = context.parsed.y;
-                                return `${label}: ${this.ui.formatSecondsToLapTime(val)}`;
-                            },
-                        },
-                    },
-                    zoom: this.ui.getZoomOptions(),
                 },
             },
-        });
-    }
+            plugins: {
+                legend: {
+                    labels: {
+                        color: "rgba(148,158,174,0.9)",
+                        filter: (item) => !item.text.endsWith(" fit"),
+                    },
+                },
+                tooltip: {
+                    callbacks: {
+                        label: (context) => {
+                            const label = context.dataset.label || "";
+                            const samples = context.raw?.n;
+                            const suffix = samples ? ` (n=${samples})` : "";
+                            return `${label}: ${this.ui.formatSecondsToLapTime(context.parsed.y)}${suffix}`;
+                        },
+                    },
+                },
+                zoom: this.ui.getZoomOptions(),
+            },
+        },
+    });
+}
 
     renderCompoundPaceChart(stats) {
         const canvas = document.getElementById("compoundPaceChart");
@@ -1007,7 +1153,7 @@ class TyreStrategyUI {
 
             this.renderDriverComparisonChart(selectedIds);
 
-            detailsContainer.innerHTML = "";
+            detailsContainer.replaceChildren();
             const wrapper = document.createElement("div");
             wrapper.className = "table-wrapper";
             const table = document.createElement("table");

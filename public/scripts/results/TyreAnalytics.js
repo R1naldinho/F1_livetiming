@@ -4,6 +4,9 @@ class TyreAnalytics {
         this.driverStore = driverStore;
         this.lapTimeStore = lapTimeStore;
 
+        this.measuredCliffs = {};
+        this.paceModel = null;
+
         this.sessionType = this.classifySessionType(
             options.sessionType || options.sessionName || "",
         );
@@ -446,14 +449,16 @@ class TyreAnalytics {
     }
 
     getDriverStints() {
-        const data = this.tyreStore?.getAllStints?.();
+    const data =
+        this.tyreStore?.getAnalysisStints?.() ??
+        this.tyreStore?.getAllStints?.();
 
-        if (!data || typeof data !== "object") {
-            return {};
-        }
-
-        return data;
+    if (!data || typeof data !== "object") {
+        return {};
     }
+
+    return data;
+}
 
     getDriverLapData() {
         if (!this.lapTimeStore) {
@@ -1717,16 +1722,20 @@ class TyreAnalytics {
     }
 
     estimateFuelEffectPerLap() {
-        const performance = this.getGlobalCompoundPerformance();
-
-        const reference =
-            performance.MEDIUM?.average ||
-            performance.HARD?.average ||
-            performance.SOFT?.average ||
-            90;
-
-        return Number((reference * 0.00055).toFixed(4));
+    if (this.paceModel && this.paceModel.source === "estimated") {
+        return Number(Math.abs(this.paceModel.trendPerLap).toFixed(4));
     }
+
+    const performance = this.getGlobalCompoundPerformance();
+
+    const reference =
+        performance.MEDIUM?.average ||
+        performance.HARD?.average ||
+        performance.SOFT?.average ||
+        90;
+
+    return Number((reference * 0.00055).toFixed(4));
+}
 
     getCompoundCliffRatio(compound) {
         const ratios = {
@@ -1762,12 +1771,7 @@ class TyreAnalytics {
                 ? Number(compoundData.degradationPerLap)
                 : 0.05;
 
-        const cliffLimit = Math.max(
-            8,
-            Math.floor(
-                (totalLaps || 50) * this.getCompoundCliffRatio(compound),
-            ),
-        );
+        const cliffLimit = this.getCompoundCliffLimit(compound, totalLaps);
 
         return {
             compound,
@@ -1961,10 +1965,10 @@ class TyreAnalytics {
         };
 
         const maxUsableLaps = {
-            SOFT: Math.max(10, Math.floor(totalLaps * 0.35)),
-            MEDIUM: Math.max(15, Math.floor(totalLaps * 0.55)),
-            HARD: Math.max(20, Math.floor(totalLaps * 0.85)),
-        };
+    SOFT: Math.max(10, this.getCompoundCliffLimit("SOFT", totalLaps)),
+    MEDIUM: Math.max(15, this.getCompoundCliffLimit("MEDIUM", totalLaps)),
+    HARD: Math.max(20, this.getCompoundCliffLimit("HARD", totalLaps)),
+};
 
         const calculateStintTime = (compound, laps, raceLapOffset = 0) => {
             if (laps <= 0) {
@@ -2317,4 +2321,523 @@ class TyreAnalytics {
         });
         return result;
     }
+
+    setPaceModel(model) {
+    this.paceModel = model || null;
+}
+
+setMeasuredCliffs(cliffs) {
+    this.measuredCliffs = cliffs || {};
+}
+
+getCompoundCliffLimit(compound, totalLaps) {
+    const measured = Number(this.measuredCliffs?.[compound]);
+
+    if (Number.isFinite(measured) && measured > 0) {
+        return Math.max(8, Math.round(measured));
+    }
+
+    return Math.max(
+        8,
+        Math.floor((totalLaps || 50) * this.getCompoundCliffRatio(compound)),
+    );
+}
+
+getDefaultLapTrend(totalLaps) {
+    const laps = Math.max(2, Number(totalLaps) || 50);
+
+    return {
+        trendPerLap: -(110 / (laps - 1)) * 0.03,
+        source: "default",
+        samples: 0,
+        drivers: 0,
+        driverEffects: {},
+        rejectedEstimate: null,
+    };
+}
+
+solveLinearSystem(matrix, vector) {
+    const n = vector.length;
+    const a = matrix.map((row, i) => [...row, vector[i]]);
+
+    for (let col = 0; col < n; col++) {
+        let pivot = col;
+
+        for (let row = col + 1; row < n; row++) {
+            if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) {
+                pivot = row;
+            }
+        }
+
+        if (Math.abs(a[pivot][col]) < 1e-10) {
+            return null;
+        }
+
+        [a[col], a[pivot]] = [a[pivot], a[col]];
+
+        for (let row = col + 1; row < n; row++) {
+            const factor = a[row][col] / a[col][col];
+
+            for (let k = col; k <= n; k++) {
+                a[row][k] -= factor * a[col][k];
+            }
+        }
+    }
+
+    const solution = new Array(n).fill(0);
+
+    for (let i = n - 1; i >= 0; i--) {
+        let sum = a[i][n];
+
+        for (let k = i + 1; k < n; k++) {
+            sum -= a[i][k] * solution[k];
+        }
+
+        solution[i] = sum / a[i][i];
+    }
+
+    return solution;
+}
+
+fitLeastSquares(rows, targets, ridge = 1e-6) {
+    if (!rows.length) {
+        return null;
+    }
+
+    const p = rows[0].length;
+    const xtx = Array.from({ length: p }, () => new Array(p).fill(0));
+    const xty = new Array(p).fill(0);
+
+    rows.forEach((row, r) => {
+        for (let i = 0; i < p; i++) {
+            xty[i] += row[i] * targets[r];
+
+            for (let j = 0; j < p; j++) {
+                xtx[i][j] += row[i] * row[j];
+            }
+        }
+    });
+
+    for (let i = 0; i < p; i++) {
+        xtx[i][i] += ridge;
+    }
+
+    const coefficients = this.solveLinearSystem(xtx, xty);
+
+    if (!coefficients) {
+        return null;
+    }
+
+    let sse = 0;
+
+    rows.forEach((row, r) => {
+        let prediction = 0;
+
+        for (let i = 0; i < p; i++) {
+            prediction += row[i] * coefficients[i];
+        }
+
+        sse += Math.pow(targets[r] - prediction, 2);
+    });
+
+    return { coefficients, sse };
+}
+
+estimatePaceModel(dataset, totalLaps) {
+    const fallback = this.getDefaultLapTrend(totalLaps);
+    const laps = [];
+
+    Object.entries(dataset).forEach(([driverId, driver]) => {
+        (driver.laps || []).forEach((lap) => {
+            const time = Number(lap.rawLapTime ?? lap.lapTime);
+            const age = Number(lap.tyreAge);
+
+            if (
+                !lap.isValidPaceLap ||
+                this.isWetCompound(lap.compound) ||
+                !Number.isFinite(time) ||
+                !Number.isFinite(age) ||
+                !Number.isFinite(Number(lap.lap))
+            ) {
+                return;
+            }
+
+            laps.push({
+                driverId,
+                compound: lap.compound,
+                age,
+                lap: Number(lap.lap),
+                time,
+            });
+        });
+    });
+
+    const driverIds = [...new Set(laps.map((l) => l.driverId))];
+    const compounds = [...new Set(laps.map((l) => l.compound))];
+    const driverCount = driverIds.length;
+    const compoundCount = compounds.length;
+    const columnCount = driverCount + compoundCount * 2 + 1;
+
+    if (!compoundCount || laps.length < Math.max(60, columnCount * 3)) {
+        return fallback;
+    }
+
+    const driverIndex = new Map(driverIds.map((id, i) => [id, i]));
+    const compoundIndex = new Map(compounds.map((c, i) => [c, i]));
+    const meanLap = laps.reduce((sum, l) => sum + l.lap, 0) / laps.length;
+
+    const rows = laps.map((l) => {
+        const row = new Array(columnCount).fill(0);
+        const c = compoundIndex.get(l.compound);
+
+        row[driverIndex.get(l.driverId)] = 1;
+        row[driverCount + c] = 1;
+        row[driverCount + compoundCount + c] = l.age;
+        row[columnCount - 1] = l.lap - meanLap;
+
+        return row;
+    });
+
+    const fit = this.fitLeastSquares(
+        rows,
+        laps.map((l) => l.time),
+        1e-4,
+    );
+
+    if (!fit) {
+        return fallback;
+    }
+
+    const rawEffects = driverIds.map((id, i) => fit.coefficients[i]);
+    const meanEffect =
+        rawEffects.reduce((sum, value) => sum + value, 0) / rawEffects.length;
+
+    const driverEffects = {};
+
+    driverIds.forEach((id, i) => {
+        driverEffects[id] = rawEffects[i] - meanEffect;
+    });
+
+    const trend = fit.coefficients[columnCount - 1];
+
+    if (!Number.isFinite(trend) || trend > -0.01 || trend < -0.15) {
+        return {
+            ...fallback,
+            samples: laps.length,
+            drivers: driverCount,
+            driverEffects,
+            rejectedEstimate: Number.isFinite(trend) ? trend : null,
+        };
+    }
+
+    return {
+        trendPerLap: trend,
+        source: "estimated",
+        samples: laps.length,
+        drivers: driverCount,
+        driverEffects,
+        rejectedEstimate: null,
+    };
+}
+
+fitPiecewiseLinear(points, options = {}) {
+    const minSide = options.minPointsPerSide ?? 4;
+    const minGain = options.minRelativeGain ?? 0.12;
+
+    if (!Array.isArray(points) || points.length < minSide * 2 + 2) {
+        return null;
+    }
+
+    const ys = points.map((p) => p.y);
+    const linear = this.fitLeastSquares(
+        points.map((p) => [1, p.x]),
+        ys,
+    );
+
+    if (!linear) {
+        return null;
+    }
+
+    const ages = [...new Set(points.map((p) => p.x))].sort((a, b) => a - b);
+    let best = null;
+
+    ages.forEach((knot) => {
+        const left = points.filter((p) => p.x <= knot).length;
+        const right = points.length - left;
+
+        if (left < minSide || right < minSide) {
+            return;
+        }
+
+        const fit = this.fitLeastSquares(
+            points.map((p) => [1, p.x, Math.max(0, p.x - knot)]),
+            ys,
+        );
+
+        if (fit && (!best || fit.sse < best.sse)) {
+            best = { ...fit, knot };
+        }
+    });
+
+    if (!best) {
+        return null;
+    }
+
+    const gain = linear.sse > 0 ? (linear.sse - best.sse) / linear.sse : 0;
+    const slopeBefore = best.coefficients[1];
+
+    return {
+        intercept: best.coefficients[0],
+        slopeBefore,
+        slopeAfter: slopeBefore + best.coefficients[2],
+        knotAge: best.knot,
+        relativeGain: gain,
+        hasKnee: gain >= minGain,
+        linearSlope: linear.coefficients[1],
+    };
+}
+
+evaluatePiecewise(piecewise, x) {
+    return (
+        piecewise.intercept +
+        piecewise.slopeBefore * x +
+        (piecewise.slopeAfter - piecewise.slopeBefore) *
+            Math.max(0, x - piecewise.knotAge)
+    );
+}
+
+extractCliffAge(piecewise) {
+    if (!piecewise || !piecewise.hasKnee) {
+        return null;
+    }
+
+    const jump = piecewise.slopeAfter - piecewise.slopeBefore;
+
+    return jump >= 0.04 && piecewise.slopeAfter > 0.05
+        ? piecewise.knotAge
+        : null;
+}
+
+buildAgeCurve(laps, options = {}) {
+    const minSamples = options.minSamples ?? 3;
+    const byAge = new Map();
+
+    laps.forEach((lap) => {
+        const age = Number(lap.tyreAge);
+        const value = Number(lap.normalizedLapTime ?? lap.lapTime);
+
+        if (!Number.isFinite(age) || !Number.isFinite(value)) {
+            return;
+        }
+
+        if (!byAge.has(age)) {
+            byAge.set(age, []);
+        }
+
+        byAge.get(age).push(value);
+    });
+
+    return [...byAge.entries()]
+        .filter(([, values]) => values.length >= minSamples)
+        .sort((a, b) => a[0] - b[0])
+        .map(([age, values]) => ({
+            x: age,
+            y: this.calculatePercentile(values, 50),
+            n: values.length,
+        }));
+}
+
+classifyDegradationShape(curve, piecewise) {
+    if (!Array.isArray(curve) || curve.length < 8) {
+        return { type: "INSUFFICIENT_DATA" };
+    }
+
+    const smooth = curve.map((point, index) => {
+        const window = curve
+            .slice(Math.max(0, index - 1), Math.min(curve.length, index + 2))
+            .map((p) => p.y);
+
+        return { x: point.x, y: this.calculatePercentile(window, 50) };
+    });
+
+    const baseline = Math.min(...smooth.slice(0, 3).map((p) => p.y));
+    const maxAge = smooth[smooth.length - 1].x;
+    const peak = smooth.reduce(
+        (best, point) => (point.y > best.y ? point : best),
+        smooth[0],
+    );
+    const afterPeak = smooth.filter((p) => p.x > peak.x);
+    const trough = afterPeak.length
+        ? Math.min(...afterPeak.map((p) => p.y))
+        : peak.y;
+    const peakDelta = peak.y - baseline;
+    const recovery = peak.y - trough;
+    const cliffAge = this.extractCliffAge(piecewise);
+
+    if (
+        peak.x >= 4 &&
+        peak.x <= maxAge * 0.75 &&
+        peakDelta >= 0.25 &&
+        recovery >= Math.max(0.15, peakDelta * 0.4)
+    ) {
+        return {
+            type: "GRAINING_LIKE",
+            peakAge: peak.x,
+            peakDelta,
+            recovery,
+            baseline,
+        };
+    }
+
+    if (cliffAge !== null) {
+        return { type: "CLIFF_LIKE", cliffAge, peakDelta, recovery, baseline };
+    }
+
+    const slope = piecewise?.linearSlope ?? 0;
+
+    if (slope >= 0.02) {
+        return { type: "LINEAR_WEAR", slope, peakDelta, recovery, baseline };
+    }
+
+    return { type: "FLAT_OR_IMPROVING", slope, peakDelta, recovery, baseline };
+}
+
+kalmanSmoothStint(points) {
+    const sorted = (points || [])
+        .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+        .sort((a, b) => a.x - b.x);
+
+    if (sorted.length < 5) {
+        return null;
+    }
+
+    const xs = sorted.map((p) => p.x);
+    const ys = sorted.map((p) => p.y);
+    const meanX = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const meanY = ys.reduce((a, b) => a + b, 0) / ys.length;
+    const slope = this.calculateLinearRegression(xs, ys);
+    const intercept = meanY - slope * meanX;
+    const residualSum = sorted.reduce(
+        (sum, p) => sum + Math.pow(p.y - (intercept + slope * p.x), 2),
+        0,
+    );
+    const variance = Math.max(
+        0.0025,
+        residualSum / Math.max(1, sorted.length - 2),
+    );
+    const qLevel = variance * 0.1;
+    const qSlope = 0.0001;
+
+    const observations = new Map(sorted.map((p) => [p.x, p.y]));
+    const first = sorted[0].x;
+    const last = sorted[sorted.length - 1].x;
+
+    let mean = [sorted[0].y, 0];
+    let cov = [
+        [variance * 4, 0],
+        [0, 0.04],
+    ];
+
+    const ages = [];
+    const predicted = [];
+    const filtered = [];
+
+    for (let age = first; age <= last; age++) {
+        let predMean = mean;
+        let predCov = cov;
+
+        if (age !== first) {
+            predMean = [mean[0] + mean[1], mean[1]];
+            predCov = [
+                [
+                    cov[0][0] + cov[0][1] + cov[1][0] + cov[1][1] + qLevel,
+                    cov[0][1] + cov[1][1],
+                ],
+                [cov[1][0] + cov[1][1], cov[1][1] + qSlope],
+            ];
+        }
+
+        predicted.push({ mean: predMean, cov: predCov });
+        ages.push(age);
+
+        if (observations.has(age)) {
+            const innovation = observations.get(age) - predMean[0];
+            const s = predCov[0][0] + variance;
+            const gain = [predCov[0][0] / s, predCov[1][0] / s];
+
+            mean = [
+                predMean[0] + gain[0] * innovation,
+                predMean[1] + gain[1] * innovation,
+            ];
+            cov = [
+                [
+                    (1 - gain[0]) * predCov[0][0],
+                    (1 - gain[0]) * predCov[0][1],
+                ],
+                [
+                    predCov[1][0] - gain[1] * predCov[0][0],
+                    predCov[1][1] - gain[1] * predCov[0][1],
+                ],
+            ];
+        } else {
+            mean = predMean;
+            cov = predCov;
+        }
+
+        filtered.push({ mean, cov });
+    }
+
+    const count = filtered.length;
+    const smoothed = new Array(count);
+    smoothed[count - 1] = filtered[count - 1].mean;
+
+    for (let t = count - 2; t >= 0; t--) {
+        const p = filtered[t].cov;
+        const next = predicted[t + 1].cov;
+        const det = next[0][0] * next[1][1] - next[0][1] * next[1][0];
+
+        if (Math.abs(det) < 1e-12) {
+            smoothed[t] = filtered[t].mean;
+            continue;
+        }
+
+        const inverse = [
+            [next[1][1] / det, -next[0][1] / det],
+            [-next[1][0] / det, next[0][0] / det],
+        ];
+        const pft = [
+            [p[0][0] + p[0][1], p[0][1]],
+            [p[1][0] + p[1][1], p[1][1]],
+        ];
+        const gain = [
+            [
+                pft[0][0] * inverse[0][0] + pft[0][1] * inverse[1][0],
+                pft[0][0] * inverse[0][1] + pft[0][1] * inverse[1][1],
+            ],
+            [
+                pft[1][0] * inverse[0][0] + pft[1][1] * inverse[1][0],
+                pft[1][0] * inverse[0][1] + pft[1][1] * inverse[1][1],
+            ],
+        ];
+        const diff = [
+            smoothed[t + 1][0] - predicted[t + 1].mean[0],
+            smoothed[t + 1][1] - predicted[t + 1].mean[1],
+        ];
+
+        smoothed[t] = [
+            filtered[t].mean[0] + gain[0][0] * diff[0] + gain[0][1] * diff[1],
+            filtered[t].mean[1] + gain[1][0] * diff[0] + gain[1][1] * diff[1],
+        ];
+    }
+
+    const slopes = smoothed.map((state) => state[1]);
+
+    return {
+        ages,
+        levels: smoothed.map((state) => state[0]),
+        slopes,
+        meanSlope: slopes.reduce((a, b) => a + b, 0) / slopes.length,
+        observations: sorted.length,
+    };
+}
 }

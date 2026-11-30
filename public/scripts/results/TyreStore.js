@@ -95,4 +95,34 @@ class TyreStore {
         this.stints.clear();
         this.currentTyres.clear();
     }
+
+    getAnalysisStints() {
+        const result = {};
+        this.stints.forEach((stintList, driverId) => {
+            result[driverId] = this.mergeUnchangedStints(stintList);
+        });
+        return result;
+    }
+
+    mergeUnchangedStints(stintList) {
+        const merged = [];
+        stintList.forEach((stint) => {
+            const previous = merged[merged.length - 1];
+            if (
+                previous &&
+                stint.TyresNotChanged &&
+                previous.Compound === stint.Compound
+            ) {
+                previous.TotalLaps = Math.max(
+                    previous.TotalLaps,
+                    stint.TotalLaps,
+                );
+                previous.ActualLapsDriven += stint.ActualLapsDriven;
+                previous.MergedStints = (previous.MergedStints || 1) + 1;
+                return;
+            }
+            merged.push({ ...stint });
+        });
+        return merged;
+    }
 }

@@ -1823,6 +1823,7 @@ app.post(
         }
 
         subscriptionToken = token;
+        process.env.SUBSCRIPTION_TOKEN = token;
         f1Headers.headers.authorization = `Bearer ${subscriptionToken}`;
 
         res.json({
